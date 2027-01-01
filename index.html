@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Whistle &amp; Wire</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;align-items:center;padding:24px 8vw;color:#e9dfc6;background:linear-gradient(90deg,rgba(20,16,11,.92) 0 26%,rgba(20,16,11,.6) 46%,rgba(20,16,11,.1) 72%),url(front.webp) right center/cover #14130f;font:17px/1.45 "Avenir Next Condensed","Roboto Condensed","Arial Narrow","Helvetica Neue",Arial,sans-serif}
+main{width:min(400px,100%)}
+h1{margin:0 0 8px;font-size:clamp(40px,7vw,58px);line-height:1.02;font-weight:700}h1 span{color:#d2482e}
+p{margin:0 0 24px;color:#cfc5ab}
+label{display:block;margin-bottom:7px;font-weight:600}
+input{width:100%;height:52px;padding:0 14px;font:600 22px/1 ui-monospace,Consolas,monospace;letter-spacing:.06em;text-transform:uppercase;color:#1a1814;background:#e9dfc6;border:0;border-radius:4px}
+input::placeholder{color:#857b63}
+button{width:100%;height:52px;margin-top:10px;font-family:inherit;font-size:19px;font-weight:700;color:#fff;background:#b83a22;border:0;border-radius:4px;cursor:pointer}
+button:hover{background:#c9442a}button:disabled{opacity:.6;cursor:default}
+:focus-visible{outline:3px solid #f3c969;outline-offset:2px}
+#say{min-height:25px;margin:14px 0 0}#say.bad{color:#ffab94}
+#bar{height:6px;margin-top:8px;border-radius:3px;background:rgba(233,223,198,.2);overflow:hidden}#bar i{display:block;height:100%;width:0;background:#e9dfc6}
+[hidden]{display:none!important}
+@media(max-width:700px){body{background-image:linear-gradient(rgba(20,16,11,.8),rgba(20,16,11,.8)),url(front.webp)}}
+</style>
+</head>
+<body>
+<main>
+<h1>Whistle <span>&amp;</span> Wire</h1>
+<p>A First World War battle game for a computer with a mouse and keyboard. You need a code to play.</p>
+<form id="form">
+<label for="code">Your code</label>
+<input id="code" placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="say">
+<button id="go">Play</button>
+</form>
+<div id="say" role="status"></div><div id="bar" hidden><i></i></div>
+</main>
+<script>
+{
+const $ = i => document.getElementById(i), KEEP = 'ww.code', tidy = s => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+const say = (t, bad) => { $('say').textContent = t; $('say').className = bad ? 'bad' : ''; };
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const store = { get() { try { return localStorage.getItem(KEEP) || ''; } catch { return ''; } }, set(v) { try { v ? localStorage.setItem(KEEP, v) : localStorage.removeItem(KEEP); } catch { /* nothing is kept */ } } };
+const open = (key, b) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, key, b.subarray(12));
+const get = async (url, how) => { const r = await fetch(url, how); if (!r.ok) throw Error('missing'); return r; };
+async function gameKey(code, rel) {
+  const raw = await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveKey']);
+  const own = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(rel.salt), iterations: rel.rounds }, raw, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  for (const k of rel.keys) try { return await crypto.subtle.importKey('raw', await open(own, bytes(k)), 'AES-GCM', false, ['decrypt']); } catch { /* not this one */ }
+  return null;
+}
+async function play(code, again) {
+  $('go').disabled = true; say('Checking the code.');
+  try {
+    if (!window.DecompressionStream || !crypto.subtle) { say('This browser is too old for the game. Please use a new Chrome, Edge or Firefox.', true); return; }
+    const rel = await (await get('release.json', { cache: 'no-store' })).json(), key = await gameKey(code, rel);
+    if (!key) { store.set(''); say(again ? 'Your code has changed. Ask for the new one.' : 'That code does not work. Check it and try again.', true); $('code').select(); return; }
+    store.set(code); say('Loading the game.'); $('bar').hidden = false;
+    const r = await get(rel.file), all = new Uint8Array(rel.size), read = r.body.getReader(); let n = 0;
+    for (;;) { const { done, value } = await read.read(); if (done) break; all.set(value, n); n += value.length; $('bar').firstChild.style.width = n / rel.size * 100 + '%'; }
+    if (n !== rel.size) throw Error('cut off');
+    const html = await new Response(new Blob([await open(key, all)]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    document.open(); document.write(html); document.close();
+  } catch { $('bar').hidden = true; say('The game could not be loaded. Check your connection and try again.', true); }
+  finally { const b = $('go'); if (b) b.disabled = false; }
+}
+$('form').addEventListener('submit', e => { e.preventDefault(); const c = tidy($('code').value); if (c) play(c); else say('Type your code first.', true); });
+const kept = store.get(); if (kept) { $('code').value = kept; play(kept, true); }
+}
+</script>
+</body>
+</html>
